@@ -30,9 +30,11 @@ flowchart TD
     end
     FP --> P1
     BP --> P1
+    M["5 Miniscope preprocessing + QC"] --> MP[("miniscope_analysis/")] --> P3["3 Miniscope analysis"]
 ```
 
 **새 세션이 생겼을 때:** ROI → `2b` → `3` → `4` → Data plot `1` → `2`
+**Miniscope 세션:** `5` (전처리 + QC 판정) → Data plot `3`
 **모델을 만들거나 고칠 때만:** `1` → `2a` (추적이 나쁘면 `2c` → `2a`)
 
 각 단계는 앞 단계가 세션 폴더에 저장한 파일을 읽습니다. `3`부터는 첫 노트북에서 세션을 고른 뒤 다음 노트북에서 `SESSION_PATHS = 'last'`로 두면 같은 세션이 이어집니다.
@@ -44,7 +46,9 @@ flowchart TD
 ```
 ├── pipeline_utils.py                      # 3·4번과 Data plot 이 같이 쓰는 함수 (세션 선택, 저장 위치, 편집용 PDF)
 ├── fip_joint.py                           # 3번의 415 nm 보정 계산 (GUI 와 같은 Joint 방식)
-├── environment.yml                        # 3·4번과 Data plot 용 conda 환경
+├── miniscope_qc.py                        # 5번의 QC 계산과 실험을 계속할지 판정
+├── environment.yml                        # 3·4·5번과 Data plot 용 conda 환경
+├── environment_caiman.yml                 # 5번의 세포 추출 (CaImAn) 용 conda 환경
 ├── 1_Preprocessing/
 │   ├── make_ROI_from_videos.py            # ROI 설정 GUI → roi_info.json  (+ _설명.txt)
 │   ├── 1_DLC_labeling.ipynb               # 영상 추가 · 프레임 추출 · 라벨링 · 라벨 검사
@@ -52,10 +56,13 @@ flowchart TD
 │   ├── 2b_DLC_inference.ipynb             # 새 영상 추론 · 필터 · 추적 QC
 │   ├── 2c_DLC_refine.ipynb                # 아웃라이어 재라벨링 · 병합
 │   ├── 3_FIP_preprocessing.ipynb          # 415 nm 보정 · dF/F · z-score · SNR
-│   └── 4_Behavior_preprocessing.ipynb     # 위치 정리 · 거리 · 속도 · shelter · 이벤트
+│   ├── 4_Behavior_preprocessing.ipynb     # 위치 정리 · 거리 · 속도 · shelter · 이벤트
+│   ├── 5_Miniscope_preprocessing.ipynb    # 움직임 보정 · CNMF-E 세포 추출 · 행동 시계 맞춤 · QC 판정
+│   └── miniscope_cnmfe/                   # 5번이 부르는 계산 스크립트 (miniscope-cnmfe 스킬과 같은 내용)
 └── 2_Data_plot/
     ├── 1_Individual_analysis.ipynb        # 세션별 state 분류 · trial 추출 · 그림
     ├── 2_Session_analysis.ipynb           # 여러 마리 평균 · 통계
+    ├── 3_Miniscope_analysis.ipynb         # miniscope 세션별 그림 · 이벤트 정렬
     └── legacy/                            # 단일 동물 그림 (4번 전처리 결과를 읽음)
 ```
 
@@ -65,12 +72,13 @@ flowchart TD
 
 ## 요구 환경
 
-환경 두 개를 씁니다.
+환경 두 개를 씁니다. Miniscope를 분석할 때만 하나가 더 필요합니다.
 
 | 환경 | 쓰는 곳 | 설치 |
 |---|---|---|
 | DLC (Python 3.10, `deeplabcut` 3.x, CUDA `torch`) | ROI 스크립트, `1`, `2a`, `2b`, `2c` | 아래 |
-| `nbi_fip_analysis` (Python 3.11) | `3`, `4`, Data plot | `conda env create -f environment.yml` |
+| `nbi_fip_analysis` (Python 3.11) | `3`, `4`, `5`, Data plot | `conda env create -f environment.yml` |
+| `caiman` | `5`가 계산할 때 따로 불러 씀 (커널로 고르지 않음) | `conda env create -f environment_caiman.yml` |
 
 ```bash
 conda create -n dlc python=3.10
@@ -278,6 +286,26 @@ Skeleton: `nose–R_ear`, `nose–L_ear`, `nose–neck`, `neck–body_center`, `
 | `BEHAV['shelter_revisit_gap']` | 2.0 s | 이 안에 다시 들어오면 같은 방문 |
 | `BEHAV['genuine_departure_cm']` | 25.0 cm | genuine stay: 직전 체류 뒤 이만큼 멀어졌다 와야 함 |
 
+### 5 — Miniscope 전처리와 QC (`5_Miniscope_preprocessing`)
+
+`miniscope/` 원본(UCLA V4, MiniscopeGUI)에서 렌즈 영역 자르기 → 움직임 보정 → CNMF-E 세포 추출 → 행동 시계 맞춤 → QC 판정을 하고 `Analysis/miniscope_analysis`에 저장합니다. `nbi_fip_analysis` 커널로 열고 Run All 합니다. 끝난 단계는 건너뛰고, 설정을 바꾸면 그 단계부터 다시 계산합니다.
+
+- 20분 촬영에 임시 파일이 약 12 GB 생깁니다. C: 가 좁으면 `CACHE_DIR`을 다른 드라이브로 정하세요.
+- miniscope PC 시계는 행동 PC와 어긋날 수 있어 쓰지 않습니다 (2026-11-27 세션은 9.2초 차이). Harp 기록으로 맞춥니다.
+- 세포 수는 `min_corr` / `min_pnr`에 따라 크게 달라집니다. 세션끼리 비교하려면 같은 값으로 돌리세요.
+
+**QC는 실험을 계속할지까지 제안합니다** (Cell 10). 최종 결정은 그림과 원본 영상을 본 사람이 합니다.
+
+| 제안 | 언제 |
+|---|---|
+| 계속 / 계속 (조정) | 걸린 항목 없음 / 주의만 있음 |
+| 고친 뒤 재촬영 | 촬영 · 움직임 · 시계 항목이 중단 기준을 넘음 |
+| 대기 후 재확인 | accepted 세포 12개 미만. 초점을 다시 맞추고 1–2주 뒤 확인 |
+| 제외 검토 | 세포가 부족한 채로 주입 후 12주가 지났거나, 1주 넘게 기다린 뒤에도 부족 |
+| 촬영 중지 · 확인 | 여러 세포가 초당 0.1회 이상 동시에 켜짐 (간질성 활동 의심) |
+
+기준값은 Cell 1의 `QC_LIMITS`에서 바꿉니다. 공통 기준이 없는 항목(움직임 비율, 세포 수 30개 등)은 실험실에서 정한 값이며, 항목마다 근거와 논문을 Cell 10에 적어 두었습니다. 주입일을 `INJECTION_DATE`에 적어야 12주 기준이 적용됩니다.
+
 ---
 
 ## Data plot (`2_Data_plot`)
@@ -289,6 +317,10 @@ entry / exit / threat 등 state를 나누고 trial을 잘라 저장한 뒤, stat
 ### 2 — 여러 마리 통계 (`2_Session_analysis`)
 
 `1`번 결과를 코호트별로 모아 동물을 반복 단위로 통계를 냅니다 (RM ANOVA, 사후검정, 채널 간 비교, 혼합효과 모형). 동물이 3마리보다 적은 state는 그림만 그립니다. 실행할 때마다 `OUT_ROOT`에 새 `run_<날짜>_<시각>` 폴더를 만듭니다.
+
+### 3 — Miniscope 그림 (`3_Miniscope_analysis`)
+
+`5`번 결과만 읽어 세포 지도 · 세션 활동 · 세포별 신호 · 이벤트 정렬(집단, 세포별, 지도) · Shelter Remove 전후 비교를 그립니다. QC 판정도 함께 보여줍니다. 세포마다의 반응과 p · q 값은 csv로, trial별 신호는 npz로 저장합니다.
 
 ### `legacy/`
 

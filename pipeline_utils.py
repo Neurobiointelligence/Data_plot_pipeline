@@ -18,6 +18,8 @@ logging.getLogger('fontTools').setLevel(logging.ERROR)    # pdf 저장 때 'MERG
 FIP_SUBDIR   = os.path.join('Analysis', 'fip_analysis')           # 3_FIP_preprocessing
 BEH_SUBDIR   = os.path.join('Analysis', 'behavior_analysis')      # 4_Behavior_preprocessing
 INDIV_SUBDIR = os.path.join('Analysis', 'individual_analysis')    # 1_Individual_analysis
+MINI_SUBDIR  = os.path.join('Analysis', 'miniscope_analysis')     # 5_Miniscope_preprocessing
+MINI_PLOT_SUBDIR = os.path.join('Analysis', 'miniscope_plot')     # 3_Miniscope_analysis
 
 SAVE_PDF = True           # 노트북 Cell 1 의 SAVE_PDF 값으로 바뀜
 
