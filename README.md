@@ -30,9 +30,11 @@ flowchart TD
     end
     FP --> P1
     BP --> P1
+    M["5 Miniscope preprocessing + QC"] --> MP[("miniscope_analysis/")] --> P3["3 Miniscope analysis"]
 ```
 
 **새 세션이 생겼을 때:** ROI → `2b` → `3` → `4` → Data plot `1` → `2`
+**Miniscope 세션:** `5` (전처리 + QC 판정) → Data plot `3`
 **모델을 만들거나 고칠 때만:** `1` → `2a` (추적이 나쁘면 `2c` → `2a`)
 
 각 단계는 앞 단계가 세션 폴더에 저장한 파일을 읽습니다. `3`부터는 첫 노트북에서 세션을 고른 뒤 다음 노트북에서 `SESSION_PATHS = 'last'`로 두면 같은 세션이 이어집니다.
@@ -44,7 +46,9 @@ flowchart TD
 ```
 ├── pipeline_utils.py                      # 3·4번과 Data plot 이 같이 쓰는 함수 (세션 선택, 저장 위치, 편집용 PDF)
 ├── fip_joint.py                           # 3번의 415 nm 보정 계산 (GUI 와 같은 Joint 방식)
-├── environment.yml                        # 3·4번과 Data plot 용 conda 환경
+├── miniscope_qc.py                        # 5번의 QC 계산과 실험을 계속할지 판정
+├── environment.yml                        # 3·4·5번과 Data plot 용 conda 환경
+├── environment_caiman.yml                 # 5번의 세포 추출 (CaImAn) 용 conda 환경
 ├── 1_Preprocessing/
 │   ├── make_ROI_from_videos.py            # ROI 설정 GUI → roi_info.json  (+ _설명.txt)
 │   ├── 1_DLC_labeling.ipynb               # 영상 추가 · 프레임 추출 · 라벨링 · 라벨 검사
@@ -52,11 +56,14 @@ flowchart TD
 │   ├── 2b_DLC_inference.ipynb             # 새 영상 추론 · 필터 · 추적 QC
 │   ├── 2c_DLC_refine.ipynb                # 아웃라이어 재라벨링 · 병합
 │   ├── 3_FIP_preprocessing.ipynb          # 415 nm 보정 · dF/F · z-score · SNR
-│   └── 4_Behavior_preprocessing.ipynb     # 위치 정리 · 거리 · 속도 · shelter · 이벤트
+│   ├── 4_Behavior_preprocessing.ipynb     # 위치 정리 · 거리 · 속도 · shelter · 이벤트
+│   ├── 5_Miniscope_preprocessing.ipynb    # 움직임 보정 · CNMF-E 세포 추출 · 행동 시계 맞춤 · QC 판정
+│   └── miniscope_cnmfe/                   # 5번이 부르는 계산 스크립트 (miniscope-cnmfe 스킬과 같은 내용)
 └── 2_Data_plot/
     ├── 1_Individual_analysis.ipynb        # 세션별 state 분류 · trial 추출 · 그림
     ├── 2_Session_analysis.ipynb           # 여러 마리 평균 · 통계
-    └── legacy/                            # 원본 파일을 직접 읽는 이전 그림 노트북 3·4
+    ├── 3_Miniscope_analysis.ipynb         # miniscope 세션별 그림 · 이벤트 정렬
+    └── legacy/                            # 단일 동물 그림 (4번 전처리 결과를 읽음)
 ```
 
 > 노트북만 따로 옮기지 말고 **저장소 폴더째로** 쓰세요. `3`·`4`와 Data plot 노트북은 위쪽 폴더에서 `pipeline_utils.py`(`3`은 `fip_joint.py`도)를 찾습니다.
@@ -65,12 +72,13 @@ flowchart TD
 
 ## 요구 환경
 
-환경 두 개를 씁니다.
+환경 두 개를 씁니다. Miniscope를 분석할 때만 하나가 더 필요합니다.
 
 | 환경 | 쓰는 곳 | 설치 |
 |---|---|---|
 | DLC (Python 3.10, `deeplabcut` 3.x, CUDA `torch`) | ROI 스크립트, `1`, `2a`, `2b`, `2c` | 아래 |
-| `nbi_fip_analysis` (Python 3.11) | `3`, `4`, Data plot | `conda env create -f environment.yml` |
+| `nbi_fip_analysis` (Python 3.11) | `3`, `4`, `5`, Data plot | `conda env create -f environment.yml` |
+| `caiman` | `5`가 계산할 때 따로 불러 씀 (커널로 고르지 않음) | `conda env create -f environment_caiman.yml` |
 
 ```bash
 conda create -n dlc python=3.10
@@ -117,7 +125,7 @@ pip install "deeplabcut[gui]" napari-deeplabcut opencv-python
 | 이벤트 | `timeline_events.csv` | `<sessionID>_timeline_events.csv` |
 | 세션 시각 | `session_timestamps.csv` | `<sessionID>_session_timestamps.csv` |
 
-전처리 노트북은 두 규칙을 모두 인식합니다. `legacy/3`의 다중 동물 모드는 `timeline_events.csv` / `session_timestamps*.csv`를 **구버전 이름으로만** 찾으므로, 신버전 데이터는 단일 동물 모드에서 파일을 직접 지정하세요.
+전처리 노트북은 두 규칙을 모두 인식합니다.
 
 ---
 
@@ -278,6 +286,26 @@ Skeleton: `nose–R_ear`, `nose–L_ear`, `nose–neck`, `neck–body_center`, `
 | `BEHAV['shelter_revisit_gap']` | 2.0 s | 이 안에 다시 들어오면 같은 방문 |
 | `BEHAV['genuine_departure_cm']` | 25.0 cm | genuine stay: 직전 체류 뒤 이만큼 멀어졌다 와야 함 |
 
+### 5 — Miniscope 전처리와 QC (`5_Miniscope_preprocessing`)
+
+`miniscope/` 원본(UCLA V4, MiniscopeGUI)에서 렌즈 영역 자르기 → 움직임 보정 → CNMF-E 세포 추출 → 행동 시계 맞춤 → QC 판정을 하고 `Analysis/miniscope_analysis`에 저장합니다. `nbi_fip_analysis` 커널로 열고 Run All 합니다. 끝난 단계는 건너뛰고, 설정을 바꾸면 그 단계부터 다시 계산합니다.
+
+- 20분 촬영에 임시 파일이 약 12 GB 생깁니다. C: 가 좁으면 `CACHE_DIR`을 다른 드라이브로 정하세요.
+- miniscope PC 시계는 행동 PC와 어긋날 수 있어 쓰지 않습니다 (2026-11-27 세션은 9.2초 차이). Harp 기록으로 맞춥니다.
+- 세포 수는 `min_corr` / `min_pnr`에 따라 크게 달라집니다. 세션끼리 비교하려면 같은 값으로 돌리세요.
+
+**QC는 실험을 계속할지까지 제안합니다** (Cell 10). 최종 결정은 그림과 원본 영상을 본 사람이 합니다.
+
+| 제안 | 언제 |
+|---|---|
+| 계속 / 계속 (조정) | 걸린 항목 없음 / 주의만 있음 |
+| 고친 뒤 재촬영 | 촬영 · 움직임 · 시계 항목이 중단 기준을 넘음 |
+| 대기 후 재확인 | accepted 세포 12개 미만. 초점을 다시 맞추고 1–2주 뒤 확인 |
+| 제외 검토 | 세포가 부족한 채로 주입 후 12주가 지났거나, 1주 넘게 기다린 뒤에도 부족 |
+| 촬영 중지 · 확인 | 여러 세포가 초당 0.1회 이상 동시에 켜짐 (간질성 활동 의심) |
+
+기준값은 Cell 1의 `QC_LIMITS`에서 바꿉니다. 공통 기준이 없는 항목(움직임 비율, 세포 수 30개 등)은 실험실에서 정한 값이며, 항목마다 근거와 논문을 Cell 10에 적어 두었습니다. 주입일을 `INJECTION_DATE`에 적어야 12주 기준이 적용됩니다.
+
 ---
 
 ## Data plot (`2_Data_plot`)
@@ -290,12 +318,22 @@ entry / exit / threat 등 state를 나누고 trial을 잘라 저장한 뒤, stat
 
 `1`번 결과를 코호트별로 모아 동물을 반복 단위로 통계를 냅니다 (RM ANOVA, 사후검정, 채널 간 비교, 혼합효과 모형). 동물이 3마리보다 적은 state는 그림만 그립니다. 실행할 때마다 `OUT_ROOT`에 새 `run_<날짜>_<시각>` 폴더를 만듭니다.
 
+### 3 — Miniscope 그림 (`3_Miniscope_analysis`)
+
+`5`번 결과만 읽어 세포 지도 · 세션 활동 · 세포별 신호 · 이벤트 정렬(집단, 세포별, 지도) · Shelter Remove 전후 비교를 그립니다. QC 판정도 함께 보여줍니다. 세포마다의 반응과 p · q 값은 csv로, trial별 신호는 npz로 저장합니다.
+
 ### `legacy/`
 
-전처리 결과가 아니라 원본 파일을 직접 읽는 이전 노트북입니다. 세션별 그림은 대부분 `1_Individual_analysis`로 옮겼고, 아래 경우에만 쓰세요. 판정 기준이 달라(예: shelter 체류 1 s) 위 노트북과 숫자가 다를 수 있습니다.
+이전 그림 노트북 3·4번(`3.Generate-Graph`, `4_additional_graph`)을 그림 이름으로 바꾼 것입니다. 원본 파일 대신 전처리 결과를 읽고, **한 번에 한 세션**(단일 동물)을 Run All로 끝까지 그립니다. `4_Behavior_preprocessing`을 먼저 돌리세요. FIP는 없어도 됩니다.
 
-- `3.Generate-Graph_Github` — 여러 마리의 trial을 합친 escape response panel
-- `4_additional_graph_Github` — **FIP가 없는** 세션의 자극 정렬 그림
+`SESSION_PATH`에 세션 폴더를 적거나 `'last'`로 두면 창 없이 돕니다. 비우면 폴더 선택 창이 한 번 뜹니다.
+
+| 노트북 | 그림 | 저장 위치 |
+|---|---|---|
+| `Escape_response_panel` | escape response panel, 3D 궤적. 전체 · Shelter O · Shelter X (첫 Shelter Remove 시각으로 나눔, `SHELTER_SPLIT`) | `Analysis/escape_response_panel/` |
+| `Session_overview_heatmap` | 세션 개요, opto 자극별 · 자극 전후 줌인, shelter 진입 · 자극 정렬 히트맵. FIP는 3번 전처리의 z-score(또는 dF/F, `FIP_VALUE`)를 다시 계산하지 않고 그대로 그림. FIP가 없으면 거리 · 속도만 | `Analysis/session_overview_heatmap/` |
+
+shelter 체류 기준은 `4_Behavior_preprocessing`과 같습니다. 여러 마리를 모은 그림은 `2_Session_analysis`를 쓰세요.
 
 ---
 
@@ -335,9 +373,9 @@ exFAT 드라이브에서는 심볼릭 링크 대신 영상이 복사됩니다. �
 
 - Arena 지름은 `make_ROI_from_videos.py`에 100 cm로 하드코딩되어 있습니다.
 - `1_Individual_analysis`는 FIP가 있는 세션만 처리합니다.
-- `legacy/3`의 다중 동물 모드는 구버전 파일명만 인식합니다.
+- `legacy/`의 두 노트북은 한 번에 한 세션만 그립니다.
 - 모든 노트북이 단일 동물(single-animal) DLC 프로젝트를 전제로 합니다.
-- `legacy/4`: 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 해당 trial이 제외되지만 제목의 `n`은 여전히 전체 이벤트 수로 표시됩니다.
+- `Session_overview_heatmap`: 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 녹화 밖 구간만 비워 둡니다.
 
 ---
 
