@@ -1,8 +1,13 @@
 """FIP 415 nm 보정 — GUI 와 같은 Joint 방식 (3_FIP_preprocessing 이 사용).
 
 출처: GUI 의 foraging_gui/Preprocessing.py (2026-11-17 최종본). FIP_Photometry_Pipeline_Guide_2026-12-08.md 의
-부록 A 에 실린 코드를 그대로 옮겼고, 설정값 (photometry_settings) 만 아래 상수로 바꿨다. GUI 와 결과가 같아야 하므로
-계산을 고치지 말 것. GUI 의 보정이 바뀌면 이 파일도 같이 바꾼다.
+부록 A 에 실린 코드를 그대로 옮겼고, 설정값 (photometry_settings) 만 아래 상수로 바꿨다. GUI 의 보정이 바뀌면
+이 파일도 같이 바꾼다.
+
+GUI 와 다른 점 (2026-12-16): 세션 처음 JOINT_EVENT_KEEP_START_S (120 s) 는 이벤트 후보로 빼지 않고 항상 fit 에
+넣는다. 맨 앞을 빼면 그 구간의 기준선이 외삽이 되는데, 초반 표백 항 exp(-t/60 s) 와 415 의 초반 감소가 서로
+구분되지 않아 fitted 가 크게 어긋났다 (470 dF/F 시작부 −10 %). 그래서 세션 시작부 dF/F 는 GUI 결과와 다를 수
+있다. 0 으로 두면 GUI 와 같다.
 
     log(target) = 완만한 표백 곡선 (spline + exp) + 415 nm (느림 / 움직임 / 빠름 대역마다 gain)
 
@@ -62,6 +67,12 @@ JOINT_EVENT_PASSES = 2
 JOINT_EVENT_MIN_KEEP = 0.4
 JOINT_EVENT_MAX_SHARE = 0.5
 JOINT_EVENT_MAX_REF_CHANGE = 1.5
+# Not in the GUI: the first JOINT_EVENT_KEEP_START_S seconds of the recording
+# always stay in the fit. Left out, the start is extrapolated, and there the
+# early-bleaching term exp(-t/60 s) and the early fall of 415 cannot be told
+# apart, which pushed the reference ~10 % off on a real session. About 2 x the
+# exp tau, so the term is pinned by data. 0 = the GUI's behavior.
+JOINT_EVENT_KEEP_START_S = 120.0
 
 
 def _robust_sd(values):
@@ -528,16 +539,19 @@ def _rolling_joint_reference(exp_proc, iso_proc, time_s, selected, knot_s,
 
 
 def _event_free_mask(dff, fs, z=JOINT_EVENT_Z, min_s=JOINT_EVENT_MIN_S,
-                     pad_s=JOINT_EVENT_PAD_S, max_s=None):
+                     pad_s=JOINT_EVENT_PAD_S, max_s=None, keep_start_s=None):
     """Samples of a dF/F trace that lie outside candidate events (True = keep).
 
     A candidate is a stretch at least min_s long where the trace is more than
     z robust SDs (1.4826 x MAD) from its median, upward or downward, widened
     by pad_s on both sides so the flanks of the event are left out as well.
     Shorter excursions are noise and stay in, and so does a stretch longer
-    than max_s (None: no limit). Durations are in seconds at the sampling
-    rate fs.
+    than max_s (None: no limit). The first keep_start_s seconds (None: the
+    module's JOINT_EVENT_KEEP_START_S, read at call time) are always kept.
+    Durations are in seconds at the sampling rate fs.
     """
+    if keep_start_s is None:
+        keep_start_s = JOINT_EVENT_KEEP_START_S
     from scipy.ndimage import binary_dilation, binary_opening, label
 
     dff = np.asarray(dff, dtype=float)
@@ -561,6 +575,7 @@ def _event_free_mask(dff, fs, z=JOINT_EVENT_Z, min_s=JOINT_EVENT_MIN_S,
     pad = int(round(float(pad_s) * fs))
     if pad > 0:
         away = binary_dilation(away, structure=np.ones(2 * pad + 1, dtype=bool))
+    away[:max(0, int(round(float(keep_start_s) * fs)))] = False
     return ~away
 
 
@@ -619,7 +634,9 @@ def joint_dff(exp_signal, iso_signal, time_s,
     is still predicted across the events from 415 and the slow baseline, so a
     large peak no longer pulls the fit up and the trace beside it is not
     pushed below zero. Only what stands out of the noise is protected: a small
-    slow event is still absorbed by a short window. The refit is skipped, with
+    slow event is still absorbed by a short window. The first
+    JOINT_EVENT_KEEP_START_S seconds are never left out (not in the GUI): an
+    event there is treated like one with exclude_events=False. The refit is skipped, with
     the reason in metrics['event_note'], when the marks would leave less than
     JOINT_EVENT_MIN_KEEP of the samples or the refit fails;
     metrics['event_excluded_frac'] is the share of samples left out.
