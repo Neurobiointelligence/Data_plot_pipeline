@@ -56,7 +56,7 @@ flowchart TD
 └── 2_Data_plot/
     ├── 1_Individual_analysis.ipynb        # 세션별 state 분류 · trial 추출 · 그림
     ├── 2_Session_analysis.ipynb           # 여러 마리 평균 · 통계
-    └── legacy/                            # 원본 파일을 직접 읽는 이전 그림 노트북 3·4
+    └── legacy/                            # 단일 동물 그림 (4번 전처리 결과를 읽음)
 ```
 
 > 노트북만 따로 옮기지 말고 **저장소 폴더째로** 쓰세요. `3`·`4`와 Data plot 노트북은 위쪽 폴더에서 `pipeline_utils.py`(`3`은 `fip_joint.py`도)를 찾습니다.
@@ -117,7 +117,7 @@ pip install "deeplabcut[gui]" napari-deeplabcut opencv-python
 | 이벤트 | `timeline_events.csv` | `<sessionID>_timeline_events.csv` |
 | 세션 시각 | `session_timestamps.csv` | `<sessionID>_session_timestamps.csv` |
 
-전처리 노트북은 두 규칙을 모두 인식합니다. `legacy/3`의 다중 동물 모드는 `timeline_events.csv` / `session_timestamps*.csv`를 **구버전 이름으로만** 찾으므로, 신버전 데이터는 단일 동물 모드에서 파일을 직접 지정하세요.
+전처리 노트북은 두 규칙을 모두 인식합니다.
 
 ---
 
@@ -292,10 +292,16 @@ entry / exit / threat 등 state를 나누고 trial을 잘라 저장한 뒤, stat
 
 ### `legacy/`
 
-전처리 결과가 아니라 원본 파일을 직접 읽는 이전 노트북입니다. 세션별 그림은 대부분 `1_Individual_analysis`로 옮겼고, 아래 경우에만 쓰세요. 판정 기준이 달라(예: shelter 체류 1 s) 위 노트북과 숫자가 다를 수 있습니다.
+이전 그림 노트북 3·4번(`3.Generate-Graph`, `4_additional_graph`)을 그림 이름으로 바꾼 것입니다. 원본 파일 대신 전처리 결과를 읽고, **한 번에 한 세션**(단일 동물)을 Run All로 끝까지 그립니다. `4_Behavior_preprocessing`을 먼저 돌리세요. FIP는 없어도 됩니다.
 
-- `3.Generate-Graph_Github` — 여러 마리의 trial을 합친 escape response panel
-- `4_additional_graph_Github` — **FIP가 없는** 세션의 자극 정렬 그림
+`SESSION_PATH`에 세션 폴더를 적거나 `'last'`로 두면 창 없이 돕니다. 비우면 폴더 선택 창이 한 번 뜹니다.
+
+| 노트북 | 그림 | 저장 위치 |
+|---|---|---|
+| `Escape_response_panel` | escape response panel, 3D 궤적. 전체 · Shelter O · Shelter X (첫 Shelter Remove 시각으로 나눔, `SHELTER_SPLIT`) | `Analysis/escape_response_panel/` |
+| `Session_overview_heatmap` | 세션 개요, opto 자극별 · 자극 전후 줌인, shelter 진입 · 자극 정렬 히트맵. FIP는 3번 전처리의 z-score(또는 dF/F, `FIP_VALUE`)를 다시 계산하지 않고 그대로 그림. FIP가 없으면 거리 · 속도만 | `Analysis/session_overview_heatmap/` |
+
+shelter 체류 기준은 `4_Behavior_preprocessing`과 같습니다. 여러 마리를 모은 그림은 `2_Session_analysis`를 쓰세요.
 
 ---
 
@@ -335,9 +341,9 @@ exFAT 드라이브에서는 심볼릭 링크 대신 영상이 복사됩니다. �
 
 - Arena 지름은 `make_ROI_from_videos.py`에 100 cm로 하드코딩되어 있습니다.
 - `1_Individual_analysis`는 FIP가 있는 세션만 처리합니다.
-- `legacy/3`의 다중 동물 모드는 구버전 파일명만 인식합니다.
+- `legacy/`의 두 노트북은 한 번에 한 세션만 그립니다.
 - 모든 노트북이 단일 동물(single-animal) DLC 프로젝트를 전제로 합니다.
-- `legacy/4`: 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 해당 trial이 제외되지만 제목의 `n`은 여전히 전체 이벤트 수로 표시됩니다.
+- `Session_overview_heatmap`: 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 녹화 밖 구간만 비워 둡니다.
 
 ---
 
