@@ -43,6 +43,7 @@ flowchart TD
 
 ```
 ├── pipeline_utils.py                      # 3·4번과 Data plot 이 같이 쓰는 함수 (세션 선택, 저장 위치, 편집용 PDF)
+├── fip_joint.py                           # 3번의 415 nm 보정 계산 (GUI 와 같은 Joint 방식)
 ├── environment.yml                        # 3·4번과 Data plot 용 conda 환경
 ├── 1_Preprocessing/
 │   ├── make_ROI_from_videos.py            # ROI 설정 GUI → roi_info.json  (+ _설명.txt)
@@ -58,7 +59,7 @@ flowchart TD
     └── legacy/                            # 원본 파일을 직접 읽는 이전 그림 노트북 3·4
 ```
 
-> 노트북만 따로 옮기지 말고 **저장소 폴더째로** 쓰세요. `3`·`4`와 Data plot 노트북은 위쪽 폴더에서 `pipeline_utils.py`를 찾습니다.
+> 노트북만 따로 옮기지 말고 **저장소 폴더째로** 쓰세요. `3`·`4`와 Data plot 노트북은 위쪽 폴더에서 `pipeline_utils.py`(`3`은 `fip_joint.py`도)를 찾습니다.
 
 ---
 
@@ -246,6 +247,15 @@ Skeleton: `nose–R_ear`, `nose–L_ear`, `nose–neck`, `neck–body_center`, `
 ### 3 — FIP 전처리 (`3_FIP_preprocessing`)
 
 415 / 470 / 565 nm 원본을 정렬하고 저역 통과 → 415 nm 보정 → dF/F → 세션 z-score를 계산해 20 Hz 격자로 저장합니다. 채널별 SNR도 계산합니다. FIP가 없는 세션은 건너뜁니다.
+
+**보정은 지금 GUI와 같은 Joint 방식입니다** (2026-11-17 적용). 표백 곡선과 415 nm를 함께 맞추고, 300초 창을 옮겨 가며, 큰 반응 구간은 빼고 다시 맞춥니다. 470 · 565 nm에 똑같이 적용합니다.
+
+- GUI가 2026-11-17 이전에 만든 `Raw_dFF_Data_ROI0.csv`는 옛 방식입니다. 이 노트북은 원본에서 다시 계산하므로 모든 세션이 같은 방식이 됩니다.
+- 세션끼리 비교하려면 **모든 세션을 같은 `CORRECTION`으로** 돌려야 합니다. 예전 방식은 `CORRECTION = 'detrend_fast'`로 재현할 수 있습니다.
+- **Cell 3b**에서 보정 전 원시 신호를 먼저 확인합니다(`*_fip_raw.png`). 뺄 세션은 그 셀의 `EXCLUDE_SESSIONS`에 적습니다.
+- 빛이 없는 채널(값이 카메라 바닥값 1.0)은 자동으로 뺍니다. Data plot `1`은 그 세션을 `..._DA_only` / `..._Ca_only` 코호트로 따로 묶습니다.
+- 몇 초 ~ 30초 반응에 맞는 보정입니다. 1분 넘게 이어지는 변화는 기준선에 흡수됩니다.
+- SNR은 신호가 없어도 약 1.6입니다. 1.75 아래면 잡음과 구분되지 않습니다.
 
 **`4`번보다 먼저 실행하세요.** 그래야 `4`번이 행동 값을 같은 시간 격자에 맞춘 표(`*_beh_on_fip_grid.csv`)를 만듭니다. 순서가 바뀌어도 Data plot `1`이 직접 맞추므로 결과는 나옵니다.
 
