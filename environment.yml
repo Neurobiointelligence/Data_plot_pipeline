@@ -1,0 +1,34 @@
+# Environment for 1_Preprocessing/3-4 and 2_Data_plot (FIP / behavior analysis notebooks).
+# The DeepLabCut notebooks (1, 2a, 2b, 2c) and make_ROI_from_videos.py use the dlc environment: no torch / deeplabcut here.
+#
+# Create:   conda env create -f environment.yml
+# Activate: conda activate nbi_fip_analysis
+# Kernel:   python -m ipykernel install --user --name nbi_fip_analysis --display-name "Python (nbi_fip_analysis)"
+#
+# Only python/pip come from conda (keeps the conda solve trivial and fast);
+# everything else is installed with pip.
+name: nbi_fip_analysis
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # versions kept compatible with the original dlc-new env (numpy<2, matplotlib 3.8)
+      - numpy>=1.26,<2
+      - pandas>=2.2,<3
+      - scipy>=1.9
+      - matplotlib>=3.8,<3.9
+      - seaborn
+      - statsmodels>=0.14
+      - pingouin
+      - openpyxl          # DataFrame.to_excel (2_Session_analysis)
+      - tables            # pd.read_hdf for DLC .h5 output (legacy/3)
+      - pillow
+      - pyyaml
+      - ruamel.yaml
+      - opencv-python     # cv2
+      - ipywidgets
+      - ipykernel
+      - ipython<9.16      # matplotlib 3.8 needs IPython.core.pylabtools.backend2gui (removed in 9.16)
+      - jupyter

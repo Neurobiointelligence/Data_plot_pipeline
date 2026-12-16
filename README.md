@@ -1,8 +1,11 @@
-# DeepLabCut based Behavior Analysis Pipeline
+# Behavior · FIP Analysis Pipeline (DeepLabCut 기반)
 
-DeepLabCut 자세 추정을 기반으로 마우스의 **회피(escape) 행동**을 정량화하는 분석 파이프라인입니다.
+마우스의 **회피(escape) 행동**을 DeepLabCut으로 추적하고, fiber photometry(FIP) 신호와 함께 분석하는 파이프라인입니다. 두 부분으로 나뉩니다.
 
-Arena·Shelter ROI 설정부터 DLC 라벨링·학습·추론, 그리고 자극(threat / optogenetics) 정렬 행동 지표와 논문용 그림 생성까지를 다룹니다. Fiber photometry(FIP) 신호가 있으면 행동 지표와 함께 분석하고, 없으면 **행동 지표만으로 자극 기준 분석**을 수행합니다.
+| 폴더 | 하는 일 | 읽는 것 | 만드는 것 |
+|---|---|---|---|
+| [`1_Preprocessing`](1_Preprocessing) | **전처리 과정** — ROI, DLC 학습·추론, FIP 보정, 행동 지표 | 원본 영상 · FIP · 로그 | 세션 폴더의 `Analysis/fip_analysis`, `Analysis/behavior_analysis` |
+| [`2_Data_plot`](2_Data_plot) | **Data plot** — 세션별 그림, 여러 마리 통계 | 전처리 결과만 | 그림 · 엑셀 · trial 표 |
 
 ---
 
@@ -10,47 +13,63 @@ Arena·Shelter ROI 설정부터 DLC 라벨링·학습·추론, 그리고 자극(
 
 ```mermaid
 flowchart TD
-    A["make_ROI_from_videos.py<br/>Arena · Shelter · Landmark 클릭"] --> A1[("roi_info.json")]
-    B["1. DLC_pipeline_Labeling<br/>프로젝트 생성 · 프레임 추출 · 라벨링"] --> C
-    C["2. DLC_pipeline_Analysis<br/>통합 프로젝트 · 학습 · 평가 · 비디오 추론"] --> C1[("*_filtered.h5 / .csv")]
-    A1 --> D
-    C1 --> D
-    E[("behavior/<br/>timeline_events.csv<br/>session_timestamps.csv<br/>topcamera_log.csv")] --> D
-    D["3. Generate-Graph<br/>escape response panel · 궤적"]
-    A1 --> F
-    C1 --> F
-    E --> F
-    F["4. additional_graph<br/>세션 개요 · 자극 정렬 히트맵"]
+    subgraph PRE["1_Preprocessing — 전처리 과정"]
+        ROI["make_ROI_from_videos.py"] --> J[("roi_info.json")]
+        L["1 DLC labeling"] --> T["2a DLC train"] --> I["2b DLC inference"]
+        I -. 추적이 나쁠 때 .-> R["2c DLC refine"] -. 재학습 .-> T
+        J --> I
+        I --> D[("*_filtered.csv")]
+        F["3 FIP preprocessing"] --> FP[("fip_analysis/")]
+        D --> B["4 Behavior preprocessing"]
+        J --> B
+        FP -. 시간 격자 .-> B
+        B --> BP[("behavior_analysis/")]
+    end
+    subgraph PLOT["2_Data_plot"]
+        P1["1 Individual analysis"] --> IP[("individual_analysis/")] --> P2["2 Session analysis"]
+    end
+    FP --> P1
+    BP --> P1
 ```
 
-`1 → 2`는 모델을 만드는 단계로 **처음 한 번만** 수행하고, 이후 새 영상이 생기면 `2`의 STEP 3(추론)부터 반복합니다. `3`과 `4`는 서로 독립적인 그림 생성 노트북이라 필요한 쪽만 쓰면 됩니다.
+**새 세션이 생겼을 때:** ROI → `2b` → `3` → `4` → Data plot `1` → `2`
+**모델을 만들거나 고칠 때만:** `1` → `2a` (추적이 나쁘면 `2c` → `2a`)
+
+각 단계는 앞 단계가 세션 폴더에 저장한 파일을 읽습니다. `3`부터는 첫 노트북에서 세션을 고른 뒤 다음 노트북에서 `SESSION_PATHS = 'last'`로 두면 같은 세션이 이어집니다.
 
 ---
 
 ## 저장소 구성
 
 ```
-├── make_ROI_from_videos.py            # ROI 설정 GUI (Arena/Shelter/Landmark → roi_info.json)
-├── make_ROI_from_videos_설명.txt      # 위 스크립트 사용 설명서 + 트러블슈팅
-└── DLC_pipeline/
-    ├── 1.DLC_pipeline_Labeling_Github.ipynb   # 프로젝트 생성 · 프레임 추출 · napari 라벨링
-    ├── 2.DLC_pipeline_Analysis_Github.ipynb   # 통합 프로젝트 · 학습 · 평가 · 추론
-    ├── 3.Generate-Graph_Github.ipynb          # escape response panel · 궤적 그림
-    └── 4_additional_graph_Github.ipynb        # 세션 개요 · 자극 정렬 히트맵
+├── pipeline_utils.py                      # 3·4번과 Data plot 이 같이 쓰는 함수 (세션 선택, 저장 위치, 편집용 PDF)
+├── environment.yml                        # 3·4번과 Data plot 용 conda 환경
+├── 1_Preprocessing/
+│   ├── make_ROI_from_videos.py            # ROI 설정 GUI → roi_info.json  (+ _설명.txt)
+│   ├── 1_DLC_labeling.ipynb               # 영상 추가 · 프레임 추출 · 라벨링 · 라벨 검사
+│   ├── 2a_DLC_train.ipynb                 # 데이터셋 · 학습 · 평가 · 모델 QC
+│   ├── 2b_DLC_inference.ipynb             # 새 영상 추론 · 필터 · 추적 QC
+│   ├── 2c_DLC_refine.ipynb                # 아웃라이어 재라벨링 · 병합
+│   ├── 3_FIP_preprocessing.ipynb          # 415 nm 보정 · dF/F · z-score · SNR
+│   └── 4_Behavior_preprocessing.ipynb     # 위치 정리 · 거리 · 속도 · shelter · 이벤트
+└── 2_Data_plot/
+    ├── 1_Individual_analysis.ipynb        # 세션별 state 분류 · trial 추출 · 그림
+    ├── 2_Session_analysis.ipynb           # 여러 마리 평균 · 통계
+    └── legacy/                            # 원본 파일을 직접 읽는 이전 그림 노트북 3·4
 ```
+
+> 노트북만 따로 옮기지 말고 **저장소 폴더째로** 쓰세요. `3`·`4`와 Data plot 노트북은 위쪽 폴더에서 `pipeline_utils.py`를 찾습니다.
 
 ---
 
 ## 요구 환경
 
-| 구성 요소 | 비고 |
-|---|---|
-| Python 3.10 | conda 환경 권장 |
-| `deeplabcut` 3.x | PyTorch 엔진 사용 |
-| `torch` (CUDA 빌드) | GPU 추론/학습. CPU만 있으면 `gputouse` 인자 제거 |
-| `napari-deeplabcut` | 라벨링 GUI |
-| `opencv-python`, `numpy`, `pandas`, `scipy`, `matplotlib` | 공통 |
-| `tkinter` | 파일 선택 GUI (파이썬 기본 내장) |
+환경 두 개를 씁니다.
+
+| 환경 | 쓰는 곳 | 설치 |
+|---|---|---|
+| DLC (Python 3.10, `deeplabcut` 3.x, CUDA `torch`) | ROI 스크립트, `1`, `2a`, `2b`, `2c` | 아래 |
+| `nbi_fip_analysis` (Python 3.11) | `3`, `4`, Data plot | `conda env create -f environment.yml` |
 
 ```bash
 conda create -n dlc python=3.10
@@ -59,19 +78,13 @@ pip install "deeplabcut[gui]" napari-deeplabcut opencv-python
 # torch 는 CUDA 버전에 맞춰 https://pytorch.org 에서 설치
 ```
 
-노트북 1의 첫 셀에서 설치 상태를 확인할 수 있습니다:
-
-```python
-print(deeplabcut.__version__, torch.__version__, torch.cuda.is_available())
-```
-
-> **주의** — 모든 노트북과 스크립트가 `tkinter` 파일 선택 창을 띄웁니다. 원격 세션이나 GUI 없는 환경에서는 동작하지 않습니다.
+> **주의** — ROI 스크립트와 라벨링에는 화면이 필요합니다. 나머지 노트북은 설정 셀에 경로를 적으면 선택 창 없이 돌아갑니다 (Data plot `1`의 Cell 19 entry 선택 창은 `PICK_ENTRIES`를 적거나 `EXTRA_FIGS`에서 끄면 뜨지 않습니다).
 
 ---
 
 ## 데이터 폴더 구조
 
-노트북 4는 **세션 폴더 단위**로 동작하며, 아래 구조를 기대합니다.
+`2b`부터 Data plot까지 모두 **세션 폴더 단위**로 동작합니다. `Analysis/` 아래는 노트북이 만듭니다.
 
 ```
 <animal>_<YYYY-MM-DD_HH-MM-SS>/
@@ -82,10 +95,15 @@ print(deeplabcut.__version__, torch.__version__, torch.cuda.is_available())
 │   └── ..._topcamera_log.csv        # 프레임별 타임스탬프 (필수)
 ├── behavior-videos/
 │   ├── ..._topcamera.avi
-│   └── ...DLC..._filtered.csv       # DLC 추론 결과 (필수)
-├── fip/                             # Fiber photometry (선택 — 없으면 행동만 분석)
-│   └── Raw_dFF_Data_ROI*.csv
-└── opto/                            # optogenetics 자극 설정 (선택)
+│   ├── ...DLC..._filtered.csv       # 2b 결과 → 4번이 읽음
+│   └── ..._shelter.csv              # 2b 결과, 프레임별 은신처 안/가려짐 (ROI 가 있을 때)
+├── fip/                             # Fiber photometry (선택)
+│   └── ..._415nm_raw.csv, ..._470nm_raw.csv, ..._565nm_raw.csv
+├── metadata-dir/                    # 선택 (Red sensor ON/OFF 로 코호트 판별)
+└── Analysis/
+    ├── fip_analysis/                # 3번 결과
+    ├── behavior_analysis/           # 4번 결과
+    └── individual_analysis/         # Data plot 1번 결과
 ```
 
 ### 파일명 규칙 두 가지
@@ -98,7 +116,7 @@ print(deeplabcut.__version__, torch.__version__, torch.cuda.is_available())
 | 이벤트 | `timeline_events.csv` | `<sessionID>_timeline_events.csv` |
 | 세션 시각 | `session_timestamps.csv` | `<sessionID>_session_timestamps.csv` |
 
-노트북 4는 두 규칙을 모두 인식합니다. 노트북 3의 다중 동물 모드는 `timeline_events.csv` / `session_timestamps*.csv`를 **구버전 이름으로만** 찾으므로, 신버전 데이터는 단일 동물 모드에서 파일을 직접 지정하세요.
+전처리 노트북은 두 규칙을 모두 인식합니다. `legacy/3`의 다중 동물 모드는 `timeline_events.csv` / `session_timestamps*.csv`를 **구버전 이름으로만** 찾으므로, 신버전 데이터는 단일 동물 모드에서 파일을 직접 지정하세요.
 
 ---
 
@@ -137,7 +155,7 @@ point,78953.124883,,,,Shelter Remove
 
 - `start_timestamp_s`는 카메라 로그와 **같은 시계의 절대 시각**입니다. 별도 보정이 필요 없습니다.
 - 이벤트 이름: `Threat`, `Optogenetics`, `Shelter Remove`, `Shelter Return`.
-- opto 전용 세션에는 `Threat`가 없습니다. 노트북 4는 이 경우 자동으로 `Optogenetics`를 자극 기준으로 사용합니다.
+- 이름에 `Threat` / `Remove` / `Opto`가 들어간 이벤트를 찾습니다. `Shelter Remove`가 로그에 없거나 시각이 틀리면 `4`번의 `MANUAL_SHELTER_REMOVE`에 영상 재생 시각을 적습니다.
 
 ### `session_timestamps.csv`
 
@@ -147,7 +165,7 @@ start,57278.721015,2026-08-10 15:54:38.721,
 save,59489.623454,2026-08-10 16:31:29.623,2210.902
 ```
 
-노트북 4는 `USE_SESSION_WINDOW = True`일 때 모든 데이터를 `start ~ save` 구간으로 자르고, 시간축 원점(0 s)을 `start`에 맞춥니다. **이 파일이 없으면 crop 없이 녹화 전체가 사용됩니다.**
+`3`·`4`번은 모든 데이터를 `start ~ save` 구간으로 자르고, 시간축 원점(0 s)을 `start`에 맞춥니다. 이 파일이 없으면 `behavior/*.json`의 시작 시각을 0으로 쓰고 경고를 띄웁니다. 두 노트북이 같은 함수로 읽으므로 시간 0이 항상 같습니다.
 
 ### 카메라 로그
 
@@ -158,16 +176,16 @@ save,59489.623454,2026-08-10 16:31:29.623,2210.902
 12811407,FRAME, 57274.6784896
 ```
 
-`frame_id, type, timestamp_s` 순이며, `timestamp_s`가 `timeline_events.csv`와 같은 시계입니다.
+`frame_id, type, timestamp_s` 순이며, `timestamp_s`가 `timeline_events.csv`와 같은 시계입니다. 영상 프레임의 시각은 행 순서가 아니라 `frame_id`로 붙이므로, 로그에 빠진 프레임이 있어도 뒤쪽 시각이 밀리지 않습니다.
 
 ---
 
-## 사용법
+## 전처리 과정 (`1_Preprocessing`)
 
-### Step 0 — ROI 설정
+### ROI 설정
 
 ```bash
-python make_ROI_from_videos.py
+python 1_Preprocessing/make_ROI_from_videos.py
 ```
 
 영상과 저장 폴더를 고르면 영상 중간 프레임이 열립니다.
@@ -176,11 +194,19 @@ python make_ROI_from_videos.py
 2. **Shelter** 모서리 4점 클릭 — **반드시 시계방향**. 지그재그로 찍으면 폴리곤이 꼬여 shelter 내부 판정이 틀어집니다.
 3. **Landmark 1/2** 원주 4점 (선택, `ESC`로 건너뜀)
 
-좌클릭 = 점 추가, 우클릭 = 되돌리기, `ESC` = 취소/건너뛰기. 자세한 내용은 [make_ROI_from_videos_설명.txt](make_ROI_from_videos_설명.txt)를 참고하세요.
+좌클릭 = 점 추가, 우클릭 = 되돌리기, `ESC` = 취소/건너뛰기. 자세한 내용은 [make_ROI_from_videos_설명.txt](1_Preprocessing/make_ROI_from_videos_설명.txt)를 참고하세요.
 
-### Step 1 — 라벨링 (`1.DLC_pipeline_Labeling`)
+### 1 — 라벨링 (`1_DLC_labeling`)
 
-프로젝트 생성 → `config.yaml` 자동 설정 → 프레임 추출 → napari 라벨링 → 라벨 확인.
+**프로젝트 하나에 영상을 계속 추가합니다.** 영상 등록 → 프레임 추출 (`kmeans`) → napari 라벨링 → 라벨 검사. 설정 셀을 채우고 Run All 한 뒤, 라벨링을 저장하면 마지막 검사 셀을 다시 실행합니다.
+
+라벨링 규칙:
+
+- 가려져 안 보이는 부위는 **찍지 않습니다**.
+- 좌우 귀는 **마우스 기준**입니다.
+- 어려운 프레임도 건너뛰지 말고 보이는 부위만이라도 찍습니다.
+
+라벨 검사는 라벨 안 한 프레임, 부위별 라벨 비율, 좌우 귀가 바뀐 것으로 의심되는 프레임을 보여줍니다. 같은 검사가 `2a`와 `2c`에도 들어 있습니다.
 
 Body parts는 7개이며 아래 순서로 클릭합니다:
 
@@ -192,72 +218,74 @@ Skeleton: `nose–R_ear`, `nose–L_ear`, `nose–neck`, `neck–body_center`, `
 
 > 프로젝트명과 실험자명은 이후 단계에서 계속 참조되므로 **한 번 정하면 바꾸지 마세요.**
 
-### Step 2 — 학습 및 추론 (`2.DLC_pipeline_Analysis`)
+### 2 — 학습 및 추론 (`2a` · `2b` · `2c`)
 
-| 단계 | 내용 | 실행 시점 |
+| 노트북 | 내용 | 실행 시점 | Run All |
+|---|---|---|---|
+| `2a_DLC_train` | 통합 프로젝트 생성 또는 열기 → 라벨 폴더 흡수 (scorer 이름 자동 통일) → 데이터셋 생성 → 학습 → 평가 → 모델 QC | 라벨 추가 시 | ✅ |
+| `2b_DLC_inference` | 추론 → 중앙값 필터 → 라벨 영상 → 추적 QC | **새 영상마다** | ✅ |
+| `2c_DLC_refine` | 아웃라이어 추출 → napari 재라벨링 → 라벨 검사 → 병합 | 추적이 나쁠 때만 | ❌ 셀 단위 |
+
+`2a`와 `2b`는 첫 `설정` 셀만 채우고 Run All 하면 됩니다.
+
+- **2a** — 라벨링 폴더와 **이름이 같은** 원본 영상을 `VIDEO_DIRS`에서 자동으로 찾아 등록합니다. 빠진 것이 있으면 프로젝트를 건드리기 전에 멈춥니다. 1번에서 바로 라벨링했으면 `LABEL_FOLDERS = []`로 두면 됩니다. train/test는 프레임이 아니라 **영상째로** 나눕니다 (`TEST_VIDEOS`, 비우면 자동). `FINAL_VIDEOS`에 적은 영상은 학습에도 모델 선택에도 쓰지 않고 최종 점수에만 씁니다. 실행할 때마다 새 shuffle 번호로 학습하므로 이전 모델은 그대로 남습니다. 마지막에 출력되는 `CONFIG_PATH`, `SHUFFLE`, `SNAPSHOT`을 `2b`에 적습니다.
+- **2b** — 영상 파일이나 세션 폴더를 적거나, 비워 두고 선택 창에서 고릅니다. 이미 끝난 영상은 건너뜁니다. 모델은 `SNAPSHOT`으로 지정하며(예: `"best-130"`), 비워 두면 best 모델을 씁니다. best가 여러 개면 멈추고 목록을 보여줍니다. 사용한 모델은 화면, QC 그림, QC 표에 남습니다. 만들어지는 `_filtered.csv`가 `4_Behavior_preprocessing`의 입력입니다.
+- **2c** — 병합 전에 라벨 검사를 합니다. 병합까지 마치면 `2a`로 재학습한 뒤 `2b`로 다시 추론합니다.
+
+**QC** — 기준을 넘으면 "확인 필요"로 표시만 하고 멈추지 않습니다. 기준값은 설정 셀의 `QC`에서 바꿉니다.
+
+| | 보는 것 | 저장 위치 |
 |---|---|---|
-| STEP 0 | 통합 프로젝트 생성 | 처음 한 번 |
-| STEP 1 | 기존 라벨링 폴더 흡수 (scorer 이름 자동 통일) | 라벨 추가 시 |
-| STEP 2 | 학습 데이터셋 생성 → 학습 → 평가 | 재학습 시 |
-| STEP 3 | **새 비디오 분석** | 새 영상마다 |
+| 2a 모델 QC | 부위별 train/test/final 오차(px), 학습 곡선, 오차가 큰 평가 프레임 | 평가 폴더의 `QC_model.png` / `.csv` |
+| 2b 추적 QC | 몸 중심·귀를 놓친 비율, 튐, 비정상적으로 긴 몸, 좌우 귀 뒤바뀜, 은신처 안에 있던 비율 | 영상 옆 `*_QC.png`, `<DLC 프로젝트>/inference-qc/QC_*.csv` |
 
-STEP 3은 추론(`analyze_videos`) → 중앙값 필터(`filterpredictions`) → 라벨 오버레이 영상(`create_labeled_video`) 순으로 진행되며, `_filtered.h5` / `_filtered.csv`를 만듭니다. 이 파일이 노트북 3·4의 입력입니다.
+세션 폴더에 `roi_info.json`이 있으면 2b QC는 은신처 안 구간을 따로 세고 추적 지표에서 뺍니다. 몸 중심을 놓친 구간의 바로 앞뒤에서 마우스가 은신처에 있었으면 "가려짐"으로 봅니다. 프레임별 결과는 영상 옆 `*_shelter.csv`(`frame, in_shelter, hidden`)에 저장됩니다. **2b 전에 ROI를 만들어 두세요.**
 
-추론 셀은 `pytorch_config.yaml`의 `inference.autocast`를 자동으로 켜서 FP16으로 추론합니다. 이미 분석된 영상은 자동으로 건너뜁니다.
+학습 길이는 `EPOCHS`로 정합니다. DLC 3.x의 PyTorch 엔진은 `maxiters`를 사용하지 않습니다.
 
-필요하면 STEP 4에서 아웃라이어 프레임 추출 → 재라벨링 → 데이터셋 병합 → 재학습으로 모델을 개선할 수 있습니다.
+### 3 — FIP 전처리 (`3_FIP_preprocessing`)
 
-### Step 3 — Escape response panel (`3.Generate-Graph`)
+415 / 470 / 565 nm 원본을 정렬하고 저역 통과 → 415 nm 보정 → dF/F → 세션 z-score를 계산해 20 Hz 격자로 저장합니다. 채널별 SNR도 계산합니다. FIP가 없는 세션은 건너뜁니다.
 
-단일 동물 모드는 GUI에서 `H5 / ROI JSON / Camera Log / Event Log / Session TS / 출력 폴더 / Animal ID`를 직접 지정하고, 다중 동물 모드는 동물 폴더를 반복 선택해 자동 탐색합니다.
+**`4`번보다 먼저 실행하세요.** 그래야 `4`번이 행동 값을 같은 시간 격자에 맞춘 표(`*_beh_on_fip_grid.csv`)를 만듭니다. 순서가 바뀌어도 Data plot `1`이 직접 맞추므로 결과는 나옵니다.
 
-생성되는 패널:
+### 4 — 행동 전처리 (`4_Behavior_preprocessing`)
 
-| 패널 | 내용 |
-|---|---|
-| ax1 | Arena overhead — 궤적 + head/movement 방향 화살표 + landmark |
-| ax2 | Shelter까지의 정규화 거리 궤적 |
-| ax3 | Speed (mean ± SEM) |
-| ax4 | Normalized distance (mean ± SEM) |
-| ax5 | cos(goal angle) (mean ± SEM) |
+`2b`의 추적 결과, `roi_info.json`, 카메라 로그, timeline 이벤트를 합쳐 위치 · shelter 거리 · 속도 · shelter 체류 · 이벤트 표를 저장합니다.
 
-Shelter 유무(`Shelter O` / `Shelter X`)로 trial을 나눠 각각, 그리고 전체에 대해 그림을 저장합니다. 3D 궤적/점유도 그림도 함께 생성됩니다.
-
-### Step 4 — 세션 개요 및 자극 정렬 (`4_additional_graph`)
-
-세션 폴더를 여러 개 선택하고, 사용할 FIP 파장(470 nm / 565 nm)과 신호 이름을 GUI에서 지정합니다. **FIP가 없으면 자동으로 행동 지표만 사용**합니다.
-
-| 산출물 | x축 원점 | 범위 |
-|---|---|---|
-| `*_fig3e` — 세션 전체 개요 | 세션 시작 | `0 ~ session_duration` |
-| `*_fig3e_zoom01~06` — 자극 구간 확대 | 세션 시작 | 자극 ±20 s |
-| `*_opto_all` — 전체 opto 자극 나열 | 자극 onset | −20 ~ +20 s |
-| `*_threataligned_heatmap` — 자극 정렬 히트맵 | 자극 onset | −5 ~ +15 s |
-| `*_shelterentry_heatmap` — shelter 진입 정렬 (FIP 전용) | shelter 진입 | −5 ~ +10 s |
-
-각 그림은 `.pdf`와 `.png`로 함께 저장됩니다.
-
----
-
-## 주요 파라미터
-
-노트북 4의 `BEHAV` 딕셔너리에서 행동 판정 기준을 조정합니다.
-
-| 항목 | 기본값 | 의미 |
-|---|---|---|
-| `rest_thr` | 2.0 cm/s | 이 미만이면 정지 |
-| `move_thr` | 3.0 cm/s | 이 초과면 이동 |
-| `shelter_r` | 8.0 cm | 거리 기반 shelter 판정 반경 (폴리곤 없을 때 fallback) |
-| `shelter_dur` | 1.0 s | shelter 체류로 인정할 최소 시간 |
-
-추적 품질 관련:
+- 한 세션에 여러 모델의 추론 결과가 있으면 멈추고 목록을 보여줍니다. `DLC_MODEL = "best-130"`처럼 고르세요. 쓴 파일은 `*_beh_preprocessing_params.json`에 남습니다.
+- 카메라 로그와 DLC의 프레임 수가 1 % 넘게 다르면 멈춥니다 (다른 영상의 결과일 수 있음).
+- `lost_outside_pct`는 shelter **밖에서** 추적을 놓친 비율입니다. shelter 안에서 가려진 것은 빼고 셉니다.
 
 | 항목 | 기본값 | 의미 |
 |---|---|---|
 | `DLC_LIKELI_THR` | 0.5 | likelihood 미만 프레임은 보간 |
 | `SPD_JUMP_THR` | 500 cm/s | 초과 시 추적 튐으로 보고 보간 (최대 3회 반복) |
 | `DIST_SMOOTH_N` | 3 프레임 | 거리 계산용 위치 스무딩 |
-| `SPEED_WIN` | 5 프레임 | 속도 계산 displacement 윈도우 |
+| `SPEED_WIN` | 5 프레임 | 속도 계산 간격 |
+| `BEHAV['rest_thr']` / `['move_thr']` | 2.0 / 3.0 cm/s | 미만이면 정지 / 초과면 이동 |
+| `BEHAV['shelter_dur']` | 3.0 s | shelter 체류로 인정할 최소 시간 |
+| `BEHAV['shelter_revisit_gap']` | 2.0 s | 이 안에 다시 들어오면 같은 방문 |
+| `BEHAV['genuine_departure_cm']` | 25.0 cm | genuine stay: 직전 체류 뒤 이만큼 멀어졌다 와야 함 |
+
+---
+
+## Data plot (`2_Data_plot`)
+
+### 1 — 세션별 그림 (`1_Individual_analysis`)
+
+entry / exit / threat 등 state를 나누고 trial을 잘라 저장한 뒤, state별 stack · 세션 개요 · threat 줌인 · 정렬 히트맵 · entry 격자 · escape response panel · 3D 궤적을 그립니다. 필요 없는 그림은 `EXTRA_FIGS`에서 끕니다. `3`·`4`번 결과가 **둘 다** 있는 세션만 처리합니다.
+
+### 2 — 여러 마리 통계 (`2_Session_analysis`)
+
+`1`번 결과를 코호트별로 모아 동물을 반복 단위로 통계를 냅니다 (RM ANOVA, 사후검정, 채널 간 비교, 혼합효과 모형). 동물이 3마리보다 적은 state는 그림만 그립니다. 실행할 때마다 `OUT_ROOT`에 새 `run_<날짜>_<시각>` 폴더를 만듭니다.
+
+### `legacy/`
+
+전처리 결과가 아니라 원본 파일을 직접 읽는 이전 노트북입니다. 세션별 그림은 대부분 `1_Individual_analysis`로 옮겼고, 아래 경우에만 쓰세요. 판정 기준이 달라(예: shelter 체류 1 s) 위 노트북과 숫자가 다를 수 있습니다.
+
+- `3.Generate-Graph_Github` — 여러 마리의 trial을 합친 escape response panel
+- `4_additional_graph_Github` — **FIP가 없는** 세션의 자극 정렬 그림
 
 ---
 
@@ -268,7 +296,7 @@ Shelter 유무(`Shelter O` / `Shelter X`)로 trial을 나눠 각각, 그리고 �
 
 ```bash
 where python                       # 어떤 python이 잡히는지 확인
-C:\path\to\envs\dlc\python.exe make_ROI_from_videos.py
+C:\path\to\envs\dlc\python.exe 1_Preprocessing\make_ROI_from_videos.py
 ```
 
 VS Code에서는 `Ctrl+Shift+P` → `Python: Select Interpreter`로 환경을 지정합니다. 워크스페이스에 이미 선택된 인터프리터가 저장되어 있으면 `python.defaultInterpreterPath` 설정보다 **그쪽이 우선**하므로, 반드시 이 메뉴로 바꿔야 합니다.
@@ -282,8 +310,11 @@ Windows Store 스텁입니다. `설정 → 앱 → 앱 실행 별칭`에서 `pyt
 **`astype(float)` 관련 오류로 로딩 실패**
 Camera Log 자리에 `behavior-videos/`의 DLC 출력 CSV를 잘못 지정한 경우입니다. 카메라 로그는 `behavior/` 안의 헤더 없는 3열 CSV입니다.
 
-**`FIP 없음` 으로 세션이 로드되지 않음**
-`fip/` 폴더가 비어 있어도 정상 동작해야 합니다. 그래도 실패하면 노트북이 최신 버전인지 확인하세요.
+**`pipeline_utils.py 를 찾지 못했습니다`**
+노트북만 다른 폴더로 복사한 경우입니다. 저장소 폴더 안에서 여세요.
+
+**`전처리 결과가 없음`으로 세션이 빠짐**
+Data plot `1`은 `3`·`4`번 결과가 둘 다 있어야 합니다.
 
 **Symlink creation impossible (exFat architecture?)**
 exFAT 드라이브에서는 심볼릭 링크 대신 영상이 복사됩니다. 동작에는 문제가 없지만 디스크를 그만큼 더 씁니다.
@@ -292,11 +323,11 @@ exFAT 드라이브에서는 심볼릭 링크 대신 영상이 복사됩니다. �
 
 ## 알려진 제약
 
-- 모든 GUI가 `tkinter`/OpenCV 창에 의존하므로 헤드리스 환경에서는 실행할 수 없습니다.
 - Arena 지름은 `make_ROI_from_videos.py`에 100 cm로 하드코딩되어 있습니다.
-- 노트북 3의 다중 동물 모드는 구버전 파일명만 인식합니다.
-- 노트북 3·4는 단일 동물(single-animal) DLC 프로젝트를 전제로 합니다.
-- 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 해당 trial이 제외되지만 제목의 `n`은 여전히 전체 이벤트 수로 표시됩니다.
+- `1_Individual_analysis`는 FIP가 있는 세션만 처리합니다.
+- `legacy/3`의 다중 동물 모드는 구버전 파일명만 인식합니다.
+- 모든 노트북이 단일 동물(single-animal) DLC 프로젝트를 전제로 합니다.
+- `legacy/4`: 자극이 세션 시작 5초 이내 또는 종료 15초 이내에 있으면, 자극 정렬 히트맵에서 해당 trial이 제외되지만 제목의 `n`은 여전히 전체 이벤트 수로 표시됩니다.
 
 ---
 
