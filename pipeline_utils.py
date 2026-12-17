@@ -19,9 +19,8 @@ logging.getLogger('fontTools').setLevel(logging.ERROR)    # pdf 저장 때 'MERG
 # ── 결과 위치 (세션 폴더 기준) — 앞 단계가 쓰고 뒤 단계가 읽는 곳 ──────────────────
 FIP_SUBDIR   = os.path.join('Analysis', 'fip_analysis')           # 3_FIP_preprocessing
 BEH_SUBDIR   = os.path.join('Analysis', 'behavior_analysis')      # 4_Behavior_preprocessing
-INDIV_SUBDIR = os.path.join('Analysis', 'individual_analysis')    # 1_Individual_analysis
 MINI_SUBDIR  = os.path.join('Analysis', 'miniscope_analysis')     # 5_Miniscope_preprocessing
-MINI_PLOT_SUBDIR = os.path.join('Analysis', 'miniscope_plot')     # 3_Miniscope_analysis
+PLOT_SUBDIR  = os.path.join('Analysis', 'plots')                  # Data_plot_pipeline 의 세션 그림
 
 SAVE_PDF = True           # 노트북 Cell 1 의 SAVE_PDF 값으로 바뀜
 
