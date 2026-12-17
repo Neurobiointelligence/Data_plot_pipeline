@@ -1,5 +1,7 @@
 """전처리 · Data plot 노트북이 같이 쓰는 함수 (세션 선택, 결과 위치, 편집용 PDF 저장).
 
+Preprocessing_pipeline 과 Data_plot_pipeline 저장소에 똑같은 파일이 하나씩 있습니다. 한쪽을 고치면 다른 쪽에도 복사하세요.
+
 노트북은 자기 위치에서 위로 올라가며 이 파일을 찾으므로, 저장소 폴더 구조를 그대로 두고 쓰세요.
 """
 import glob

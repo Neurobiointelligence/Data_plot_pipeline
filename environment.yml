@@ -1,4 +1,4 @@
-# Environment for 1_Preprocessing/3-4 and 2_Data_plot (FIP / behavior analysis notebooks).
+# Environment for FIP (3), behavior (4), miniscope (5) preprocessing and for the Data_plot_pipeline notebooks (same file in both repositories).
 # The DeepLabCut notebooks (1, 2a, 2b, 2c) and make_ROI_from_videos.py use the dlc environment: no torch / deeplabcut here.
 #
 # Create:   conda env create -f environment.yml
